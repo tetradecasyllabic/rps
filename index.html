@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Psychological RPS Bot</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117; /* Dark background */
+            color: #c9d1d9;
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        .game-container {
+            max-width: 500px;
+            width: 100%;
+            background-color: #161b22; /* Slightly lighter card background */
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px rgba(0, 0, 0, 0.5);
+            padding: 30px;
+            border: 1px solid #30363d;
+        }
+        .move-button {
+            transition: all 0.15s ease-in-out;
+            transform: scale(1);
+            filter: brightness(1);
+            font-size: 2.5rem;
+            line-height: 1;
+            padding: 0.75rem;
+            border-radius: 0.75rem;
+            background-color: #23282f;
+            border: 2px solid transparent;
+        }
+        .move-button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 10px rgba(100, 150, 255, 0.5);
+            filter: brightness(1.2);
+            border-color: #58a6ff;
+        }
+        .move-button:active {
+            transform: scale(0.95);
+        }
+        .result-box {
+            padding: 10px 15px;
+            border-radius: 0.5rem;
+            margin-top: 20px;
+            text-align: center;
+            font-weight: 600;
+        }
+        .win { background-color: #21432f; border: 1px solid #2ea043; color: #56d364; }
+        .lose { background-color: #491f2c; border: 1px solid #f85149; color: #ff7b72; }
+        .draw { background-color: #38382c; border: 1px solid #d29922; color: #e3b341; }
+
+        @keyframes move-reveal {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .revealed-move {
+            animation: move-reveal 0.3s ease-out;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <h1 class="text-3xl font-bold text-center mb-6 text-blue-400">Psychological RPS Bot</h1>
+        <p class="text-center text-sm mb-6 text-gray-400">The bot analyzes your last few moves to predict your next one.</p>
+
+        <!-- Scoreboard -->
+        <div class="flex justify-around text-xl font-mono mb-6 p-3 bg-gray-800 rounded-lg">
+            <div>You: <span id="user-score" class="font-bold text-green-400">0</span></div>
+            <div>Bot: <span id="bot-score" class="font-bold text-red-400">0</span></div>
+        </div>
+
+        <!-- Bot's Last Move -->
+        <div id="bot-display-area" class="text-center mb-8">
+            <p class="text-lg mb-2 text-gray-400">Bot's Move:</p>
+            <div id="bot-move-icon" class="text-6xl" style="height: 64px;">?</div>
+        </div>
+
+        <!-- User Controls -->
+        <div class="flex justify-center space-x-4 mb-6">
+            <button class="move-button" data-move="rock" onclick="playGame('rock')" title="Rock">🪨</button>
+            <button class="move-button" data-move="paper" onclick="playGame('paper')" title="Paper">📄</button>
+            <button class="move-button" data-move="scissors" onclick="playGame('scissors')" title="Scissors">✂️</button>
+        </div>
+
+        <!-- Result Message -->
+        <div id="result-message" class="result-box hidden"></div>
+
+        <!-- History & Prediction Explanation -->
+        <div class="mt-8 pt-4 border-t border-gray-700">
+            <h2 class="text-xl font-semibold mb-3 text-blue-300">Bot Analysis</h2>
+            <p id="analysis-text" class="text-sm text-gray-500 italic">No history yet. Choose your first move!</p>
+            <p class="text-xs mt-3 text-gray-600">Your move history (R/P/S): <span id="history-display"></span></p>
+        </div>
+    </div>
+
+    <script>
+        // --- Game State ---
+        let userScore = 0;
+        let botScore = 0;
+        // History stores the sequence of the user's moves, used for pattern detection.
+        // Array of strings: ['rock', 'paper', 'scissors', ...]
+        let userMoveHistory = [];
+        const MAX_HISTORY = 10; // Keep the history length manageable
+
+        // Map for determining the winner (What beats X)
+        const WIN_MAP = {
+            'rock': 'paper',
+            'paper': 'scissors',
+            'scissors': 'rock'
+        };
+
+        // Map for moves to their icons
+        const ICON_MAP = {
+            'rock': '🪨',
+            'paper': '📄',
+            'scissors': '✂️',
+        };
+
+
+        // --- UI Update Functions ---
+
+        function updateScoreboard() {
+            document.getElementById('user-score').textContent = userScore;
+            document.getElementById('bot-score').textContent = botScore;
+        }
+
+        function updateHistoryDisplay() {
+            const display = userMoveHistory.map(move => move[0].toUpperCase()).join(', ');
+            document.getElementById('history-display').textContent = display;
+        }
+
+        function showResult(message, type, botMove) {
+            const resultBox = document.getElementById('result-message');
+            const botIcon = document.getElementById('bot-move-icon');
+
+            resultBox.textContent = message;
+            resultBox.className = `result-box ${type}`;
+            resultBox.classList.remove('hidden');
+
+            // Animate the bot's move display
+            botIcon.textContent = ICON_MAP[botMove];
+            botIcon.classList.remove('revealed-move');
+            void botIcon.offsetWidth; // Trigger reflow
+            botIcon.classList.add('revealed-move');
+        }
+
+        // --- Bot Logic ---
+
+        /**
+         * The core psychological algorithm to predict the user's move.
+         * It looks for common human biases: simple repetition, alternating cycles, and defaults.
+         * @returns {string} The move the bot predicts the USER will throw ('rock', 'paper', or 'scissors').
+         */
+        function predictUserMove() {
+            const historyLength = userMoveHistory.length;
+
+            // 0. Initial rounds
+            if (historyLength < 2) {
+                const moves = ['rock', 'paper', 'scissors'];
+                const predicted = moves[Math.floor(Math.random() * 3)];
+                document.getElementById('analysis-text').textContent = `Initial round. Predicting randomly: ${predicted.toUpperCase()}.`;
+                return predicted;
+            }
+
+            // Get last moves for easier pattern checking
+            const lastMove = userMoveHistory[historyLength - 1];
+            const secondLastMove = userMoveHistory[historyLength - 2];
+            const thirdLastMove = (historyLength >= 3) ? userMoveHistory[historyLength - 3] : null;
+            const fourthLastMove = (historyLength >= 4) ? userMoveHistory[historyLength - 4] : null;
+
+
+            // 1. Pattern: Immediate Repetition (User played the same move twice, e.g., R, R)
+            if (lastMove === secondLastMove) {
+                // If the user sticks to a move, they often continue to stick (high probability of R, R, R)
+                const predicted = lastMove;
+                document.getElementById('analysis-text').textContent = `Pattern 1: Detected immediate repetition (${secondLastMove.toUpperCase()}, ${lastMove.toUpperCase()}). Predicting they will stick with ${predicted.toUpperCase()}.`;
+                return predicted;
+            }
+            
+            // 2. Pattern: 3-Move Cycle Detection (e.g., R, P, S, R)
+            if (historyLength >= 4 && fourthLastMove && fourthLastMove === lastMove) {
+                // The sequence N-3, N-2, N-1 is repeating. The next move should be N-3.
+                // We don't need to check for non-repetition here, as Pattern 1 already handled X, X, X, X.
+                const predicted = thirdLastMove;
+                document.getElementById('analysis-text').textContent = `Pattern 2: Detected 3-move cycle (${thirdLastMove.toUpperCase()}, ${secondLastMove.toUpperCase()}, ${lastMove.toUpperCase()}) repeating. Predicting the start of the cycle: ${predicted.toUpperCase()}.`;
+                return predicted;
+            }
+
+
+            // 3. Pattern: Simple Alternation (e.g., P, R, P)
+            if (historyLength >= 3 && thirdLastMove && lastMove === thirdLastMove) {
+                // Pattern: X, Y, X. Bot predicts Y next (to complete the simple switch)
+                const predicted = secondLastMove;
+                document.getElementById('analysis-text').textContent = `Pattern 3: Detected simple alternation (${thirdLastMove.toUpperCase()}, ${secondLastMove.toUpperCase()}, ${lastMove.toUpperCase()}). Predicting they'll switch back to ${predicted.toUpperCase()}.`;
+                return predicted;
+            }
+
+
+            // 4. Default: Counter the Last Move (The strongest simple prediction)
+            // This is the fallback: users often switch after a loss, so counter the previous move.
+            const predicted = WIN_MAP[lastMove]; // The move that BEATS 'lastMove'
+            document.getElementById('analysis-text').textContent = `Default Strategy: Countering the user's last move (${lastMove.toUpperCase()}). Predicting ${predicted.toUpperCase()}.`;
+            return predicted;
+        }
+
+
+        /**
+         * Gets the move the bot should play to beat the predicted user move.
+         * @param {string} predictedUserMove
+         * @returns {string} The bot's move.
+         */
+        function getBotMove(predictedUserMove) {
+            // The bot plays the move that BEATS the move it predicts the user will play.
+            // Note: This is not WIN_MAP[predictedUserMove], it's the move that loses to the predicted move
+            // We want to play the move that WINS against the prediction.
+            
+            // To find the move that wins against X, we look for the key Y where WIN_MAP[Y] === X.
+            // A simpler way: we know what beats X (WIN_MAP[X]). We want to play that.
+            
+            // Wait, this is wrong. If we predict the user plays ROCK, we want to play PAPER.
+            // ROCK -> PAPER.
+            
+            // WIN_MAP: 'rock' beats 'scissors', 'paper' beats 'rock', 'scissors' beats 'paper'.
+            // If predictedUserMove is 'rock', the move that wins is 'paper'.
+            // WIN_MAP['scissors'] = 'rock'
+            // WIN_MAP['paper'] = 'scissors'
+            // WIN_MAP['rock'] = 'paper'
+            
+            // Let's use a function to find the winning counter directly:
+            if (predictedUserMove === 'rock') return 'paper';
+            if (predictedUserMove === 'paper') return 'scissors';
+            if (predictedUserMove === 'scissors') return 'rock';
+        }
+
+
+        // --- Game Execution ---
+
+        function playGame(userMove) {
+            const predictedUserMove = predictUserMove();
+            const botMove = getBotMove(predictedUserMove); // Bot plays to beat the prediction
+
+            // Record the user's move for the next round's analysis
+            userMoveHistory.push(userMove);
+            if (userMoveHistory.length > MAX_HISTORY) {
+                userMoveHistory.shift(); // Remove the oldest move
+            }
+
+            let message = '';
+            let resultType = '';
+
+            // Determine the result
+            if (userMove === botMove) {
+                message = `It's a draw! The bot played ${botMove.toUpperCase()}.`;
+                resultType = 'draw';
+            } else if (WIN_MAP[botMove] === userMove) {
+                // The move the bot played is beaten by the user's move. (You win!)
+                message = `You win! The bot played ${botMove.toUpperCase()}.`;
+                userScore++;
+                resultType = 'win';
+            } else {
+                // The move the user played is beaten by the bot's move. (You lose!)
+                message = `You lost! The bot played ${botMove.toUpperCase()}.`;
+                botScore++;
+                resultType = 'lose';
+            }
+
+            // Update UI
+            updateScoreboard();
+            updateHistoryDisplay();
+            showResult(message, resultType, botMove);
+        }
+
+        // Initialize state on load
+        window.onload = updateScoreboard;
+    </script>
+</body>
+</html>
